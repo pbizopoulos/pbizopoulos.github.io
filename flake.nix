@@ -17,7 +17,7 @@
       };
       nixpkgs.config = {
         allowUnfree = true;
-        permittedInsecurePackages = [ "broadcom-sta-6.30.223.271-63-6.18.66" ];
+        permittedInsecurePackages = [ "broadcom-sta-6.30.223.271-63-6.18.67" ];
       };
     };
 }
