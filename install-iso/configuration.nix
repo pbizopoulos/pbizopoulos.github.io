@@ -67,14 +67,10 @@ let
 in
 {
   boot.zfs.forceImportRoot = false;
-  environment = {
-    sessionVariables.EDITOR = "vim";
-    systemPackages = [
-      installNixos
-      inputs.disko.packages.${pkgs.stdenv.hostPlatform.system}.disko
-      pkgs.vim
-    ];
-  };
+  environment.systemPackages = [
+    installNixos
+    inputs.disko.packages.${pkgs.stdenv.hostPlatform.system}.disko
+  ];
   imports = [
     (modulesPath + "/installer/cd-dvd/installation-cd-minimal.nix")
     ../laptop/hardware-configuration.nix
