@@ -1,7 +1,4 @@
-# Termux: pkg install openssh socat
-# Run bash ~/ssh-open.sh HOST, or source ~/ssh-open.sh in ~/.bashrc and
-# put the exact SSH destination in ~/.ssh/open-host.
-# Android viewers may need allow-external-apps=true in ~/.termux/termux.properties.
+# Termux: curl -fsSL https://pbizopoulos.github.io/termux.sh | sh
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
   ssh() {
     if [[ $# == 1 && -t 0 && -t 1 && -r ~/.ssh/open-host && $1 == "$(<~/.ssh/open-host)" ]]; then
@@ -14,7 +11,7 @@ if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
 fi
 
 set -euo pipefail
-if [[ $# != 1 ]]; then
+if [[ $# != 1 || -z $1 || $1 == -* ]]; then
   echo 'usage: ssh-open HOST' >&2
   exit 2
 fi
@@ -140,7 +137,13 @@ trap cleanup EXIT
 listener=$!
 
 ssh -fNM -S "$session/master" -o ControlPersist=15s -o ExitOnForwardFailure=yes "$destination"
-socket=$(mux -nT "$destination" "printf %s ~/.ssh/${session##*/}")
+remote_home=$(mux -nT "$destination" 'printf %s ~')
+# A remote path must not supply additional fields in the -R specification.
+if [[ $remote_home != /* || $remote_home == *:* || $remote_home == *[[:cntrl:]]* ]]; then
+  echo 'ssh-open: invalid remote home directory' >&2
+  exit 1
+fi
+socket=$remote_home/.ssh/${session##*/}
 mux -O forward -R "$socket:$session/requests" "$destination"
 mux -nT "$destination" "$(declare -f list_ports); list_ports" | forward_ports &
 mux -t "$destination" "

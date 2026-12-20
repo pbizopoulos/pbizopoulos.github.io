@@ -13,6 +13,7 @@ pkgs.testers.runNixOSTest {
     client = {
       environment.systemPackages = [
         pkgs.tmux
+        (pkgs.writeShellScriptBin "pkg" ''test "$*" = "install -y bash openssh socat"'')
         (viewer "termux-open")
       ];
       imports = [
@@ -43,6 +44,17 @@ pkgs.testers.runNixOSTest {
     def remote(cmd: str) -> None:
         local("tmux send-keys " + quote(cmd) + " Enter")
 
+    def install_termux() -> None:
+        setup = "curl -fsSL http://127.0.0.1:8088/termux.sh | TERMUX_VERSION=test sh"
+        prompt = "script -qec " + quote(setup) + " /dev/null"
+        local("rm .ssh/open-host && printf '# keep' > .bashrc")
+        local("! echo 'desktop;id' | " + prompt)
+        local("test ! -e ssh-open.sh && test ! -e .ssh/open-host && test \"$(cat .bashrc)\" = '# keep'")
+        local("echo researcher@desktop | " + prompt)
+        local(setup)
+        assert local("cat .ssh/open-host").strip() == "researcher@desktop"
+        assert local("cat .bashrc").splitlines() == ["# keep", "source ~/ssh-open.sh"]
+
     start_all()
     client.wait_for_unit("multi-user.target")
     desktop.wait_for_unit("sshd.service")
@@ -52,9 +64,13 @@ pkgs.testers.runNixOSTest {
     local("echo researcher@desktop > .ssh/open-host; echo StrictHostKeyChecking accept-new > .ssh/config")
     assert local("bash -ic 'ssh researcher@desktop hostname'").strip() == "desktop"
 
-    for viewer, env in [("zathura", "XDG_RUNTIME_DIR=$HOME/runtime"), ("termux-open", "XDG_RUNTIME_DIR= TERMUX_VERSION=test TMPDIR=$HOME/runtime")]:
+    for viewer, env, shell in [
+        ("zathura", "XDG_RUNTIME_DIR=$HOME/runtime", 'bash -ic "ssh researcher@desktop"'),
+        ("termux-open", "XDG_RUNTIME_DIR= TERMUX_VERSION=test TMPDIR=$HOME/runtime",
+         'bash --norc -ic "source ~/.bashrc && ssh researcher@desktop"'),
+    ]:
         with subtest(viewer):
-            local(f"tmux new -d '{env} bash -ic \"ssh researcher@desktop\"'")
+            local(f"tmux new -d '{env} {shell}'")
             desktop.wait_until_succeeds("test -S /home/researcher/.ssh/ssh-open.*", timeout=15)
             remote("mkdir -p sub; echo one > 'file #1.PDF'; echo two > 'sub/file #1.PDF'")
             remote("open missing.pdf || open 'file #1.PDF' 'sub/file #1.PDF'")
@@ -67,7 +83,9 @@ pkgs.testers.runNixOSTest {
 
             desktop.succeed("systemctl start cv")
             client.wait_until_succeeds("curl -fsS http://127.0.0.1:8088/ | cmp - ${../cv/index.html}", timeout=15)
-            assert client.succeed("curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/default.nix") == "404"
+            if viewer == "zathura":
+                assert client.succeed("curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/default.nix") == "404"
+                install_termux()
             desktop.succeed("systemctl stop cv")
             client.wait_until_succeeds("! ss -Hltn 'sport = :8088' | grep -q .", timeout=15)
 
