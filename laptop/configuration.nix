@@ -69,6 +69,7 @@
   hardware.graphics.enable = true;
   imports = [
     ./hardware-configuration.nix
+    ./open.nix
     inputs.disko.nixosModules.disko
     inputs.preservation.nixosModules.default
   ];
