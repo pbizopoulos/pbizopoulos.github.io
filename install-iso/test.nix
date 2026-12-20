@@ -41,7 +41,11 @@ pkgs.testers.runNixOSTest {
       git config --global user.name Alice
       git config --global user.email alice@example.org
       git init /config
-      echo '{ outputs = { self }: { nixosConfigurations.laptop.config.system.build.toplevel.drvPath = "test"; }; }' > /config/flake.nix
+      echo '{ outputs = { self }: { nixosConfigurations.laptop.config = {
+        system.build.toplevel.drvPath = "test";
+        users.users.alice.isNormalUser = true;
+        users.users.linked.isNormalUser = true;
+      }; }; }' > /config/flake.nix
       git -C /config add flake.nix
       git -C /config commit -m config
       git config --global url.file:///config.insteadOf https://github.com/pbizopoulos/pbizopoulos.github.io
@@ -54,12 +58,15 @@ pkgs.testers.runNixOSTest {
       git -C /old/alice add document
       git -C /old/alice commit -m initial
       chown -R 1000:100 /old/alice
+      chmod 700 /old/alice
+      ln -s alice /old/linked
       umount /old
     """)
     install = "echo test | TMPDIR=/scratch setsid --wait ${pkgs.lib.getExe installer}"
-    with subtest("An unknown host must stop before partitioning"):
-        machine.fail(f"{install} unknown alice /old.img")
-        machine.succeed('test ! -e /partitioned && test -z "$(ls -A /scratch)"')
+    for args in ["unknown alice", "laptop bob", "laptop linked"]:
+        with subtest(f"Stop before partitioning for {args}"):
+            machine.fail(f"{install} {args} /old.img")
+            machine.succeed('test ! -e /partitioned && test -z "$(ls -A /scratch)"')
     with subtest("Restore a Git home and keep the password private"):
         machine.succeed(f"{install} laptop alice /old.img")
         machine.succeed("""
