@@ -30,34 +30,11 @@ let
       done
     '';
   };
-  session = pkgs.writeShellApplication {
-    name = "ssh-open";
-    runtimeInputs = with pkgs; [
-      open
-      coreutils
-      iproute2
-      openssh
-      socat
-      sshfs
-      util-linux
-    ];
-    text = builtins.readFile ./ssh-open.sh;
-  };
 in
 {
-  programs = {
-    bash.interactiveShellInit = ''
-      if [[ -r ~/.ssh/open-host ]]; then
-        ssh() {
-          if [[ $# == 1 && -t 0 && -t 1 && $1 == "$(<~/.ssh/open-host)" ]]; then
-            ${session}/bin/ssh-open "$1"
-          else
-            command ssh "$@"
-          fi
-        }
-      fi
-    '';
-    fuse.enable = true;
-  };
-  users.users.pbizopoulos.packages = [ open ];
+  programs.bash.interactiveShellInit = "source ${./ssh-open.sh}";
+  users.users.pbizopoulos.packages = [
+    open
+    pkgs.socat
+  ];
 }

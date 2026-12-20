@@ -1,0 +1,78 @@
+{ cv, pkgs }:
+let
+  viewer =
+    name:
+    pkgs.writeShellScriptBin name ''
+      printf '%s\n' "$1" >> "$HOME/${name}.log"
+    '';
+in
+pkgs.testers.runNixOSTest {
+  globalTimeout = 180;
+  name = "ssh-open";
+  nodes = {
+    client = {
+      environment.systemPackages = [
+        pkgs.tmux
+        (viewer "termux-open")
+      ];
+      imports = [
+        (import ./open.nix {
+          pkgs = pkgs // {
+            zathura = viewer "zathura";
+          };
+        })
+      ];
+      users.users.pbizopoulos.isNormalUser = true;
+    };
+    desktop = {
+      environment.systemPackages = [ pkgs.netcat-openbsd ];
+      services.openssh.enable = true;
+      systemd.services.cv.serviceConfig = {
+        ExecStart = "${cv}/bin/cv --no-open -a 127.0.0.1 -p 8088";
+        User = "researcher";
+      };
+      users.users.researcher.isNormalUser = true;
+    };
+  };
+  testScript = ''
+    from shlex import quote
+
+    def local(cmd: str) -> str:
+        return client.succeed("su - pbizopoulos -c " + quote(cmd))
+
+    def remote(cmd: str) -> None:
+        local("tmux send-keys " + quote(cmd) + " Enter")
+
+    start_all()
+    client.wait_for_unit("multi-user.target")
+    desktop.wait_for_unit("sshd.service")
+    local("mkdir -p .ssh runtime && ssh-keygen -q -t ed25519 -N \"\" -f .ssh/id_ed25519")
+    key = local("cat .ssh/id_ed25519.pub").strip()
+    desktop.succeed("cd /home/researcher && mkdir -p .ssh && echo " + quote(key) + " > .ssh/authorized_keys && chown -R researcher .ssh")
+    local("echo researcher@desktop > .ssh/open-host; echo StrictHostKeyChecking accept-new > .ssh/config")
+    assert local("bash -ic 'ssh researcher@desktop hostname'").strip() == "desktop"
+
+    for viewer, env in [("zathura", "XDG_RUNTIME_DIR=$HOME/runtime"), ("termux-open", "XDG_RUNTIME_DIR= TERMUX_VERSION=test TMPDIR=$HOME/runtime")]:
+        with subtest(viewer):
+            local(f"tmux new -d '{env} bash -ic \"ssh researcher@desktop\"'")
+            desktop.wait_until_succeeds("test -S /home/researcher/.ssh/ssh-open.*", timeout=15)
+            remote("mkdir -p sub; echo one > 'file #1.PDF'; echo two > 'sub/file #1.PDF'")
+            remote("open missing.pdf || open 'file #1.PDF' 'sub/file #1.PDF'")
+            paths = f"/home/pbizopoulos/{viewer}.log"
+            client.wait_until_succeeds(f"test $(wc -l < {paths}) = 2", timeout=15)
+            copies = client.succeed(f"cat {paths}").splitlines()
+            name = "file _1.PDF" if viewer == "termux-open" else "file #1.PDF"
+            assert all(p.startswith("/home/pbizopoulos/runtime/") and p.endswith("/" + name) for p in copies)
+            assert sorted(local("cat " + quote(p)).strip() for p in copies) == ["one", "two"]
+
+            desktop.succeed("systemctl start cv")
+            client.wait_until_succeeds("curl -fsS http://127.0.0.1:8088/ | cmp - ${../cv/index.html}", timeout=15)
+            assert client.succeed("curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/default.nix") == "404"
+            desktop.succeed("systemctl stop cv")
+            client.wait_until_succeeds("! ss -Hltn 'sport = :8088' | grep -q .", timeout=15)
+
+            remote("exit")
+            client.wait_until_succeeds("test -z \"$(ls -A /home/pbizopoulos/runtime)\"", timeout=15)
+            desktop.succeed("test ! -e /home/researcher/.ssh/ssh-open.*")
+  '';
+}

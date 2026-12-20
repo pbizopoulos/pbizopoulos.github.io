@@ -1,26 +1,57 @@
+# Termux: pkg install openssh socat
+# Run bash ~/ssh-open.sh HOST, or source ~/ssh-open.sh in ~/.bashrc and
+# put the exact SSH destination in ~/.ssh/open-host.
+# Android viewers may need allow-external-apps=true in ~/.termux/termux.properties.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+  ssh() {
+    if [[ $# == 1 && -t 0 && -t 1 && -r ~/.ssh/open-host && $1 == "$(<~/.ssh/open-host)" ]]; then
+      bash "${BASH_SOURCE[0]}" "$1"
+    else
+      command ssh "$@"
+    fi
+  }
+  return
+fi
+
+set -euo pipefail
+if [[ $# != 1 ]]; then
+  echo 'usage: ssh-open HOST' >&2
+  exit 2
+fi
+
+# Never start another connection if this session's master goes away.
+mux() {
+  ssh -F none -S "$session/master" -o ProxyCommand=false "$@"
+}
+
 # socat starts one child per file. Only accept absolute remote paths.
-if [[ $1 == --request ]]; then
+handle_request() {
+  local file dir name viewer=open
   IFS= read -r -t 10 -n 4097 -d "" file || exit 1
   if [[ $file != /* || /$file/ == */../* || ${#file} -gt 4096 ]]; then
     echo "open: invalid path"
     exit 1
   fi
 
-  # Mount on first use. Multiple viewers can reuse this session's SFTP connection.
-  (
-    flock 9
-    if ! mountpoint -q "$session/files"; then
-      sshfs "$destination:/" "$session/files" -o ro,nosuid,nodev,noexec,follow_symlinks \
-        -o "ControlPath=$session/master,BatchMode=yes" 9>&- || {
-          echo "open: could not mount the remote files"
-          exit 1
-        }
-    fi
-  ) 9<"$session"
-  open "$session/files$file" 2>&1
-  echo ok
-  exit
-fi
+  # Viewers read asynchronously. Keep a separate copy per request until logout.
+  dir=$(mktemp -d "$session/XXXXXXXXXX")
+  name=${file##*/}
+  if [[ -n ${TERMUX_VERSION-} ]]; then
+    # termux-open passes the path to Android as a URI.
+    name=${name//[?:#%]/_}
+    viewer=termux-open
+  fi
+  if ! mux -nT "$destination" "cat -- ${file@Q}" >"$dir/$name"; then
+    echo "open: could not download the remote file"
+  elif command "$viewer" "$dir/$name" 2>&1; then
+    echo ok
+    return
+  else
+    echo "open: could not launch the viewer"
+  fi
+  rm -r -- "$dir"
+  return 1
+}
 
 # Send this function to the login shell without installing files on the desktop.
 open() {
@@ -34,9 +65,9 @@ open() {
       printf 'open: not a readable file: %q\n' "$file" >&2
       return 1
     fi
-    result=$(realpath -ze -- "$file" | nc -w 30 -U "$OPEN_SOCKET")
+    result=$(realpath -ze -- "$file" | nc -w 3600 -U "$OPEN_SOCKET")
     if [[ $result != ok ]]; then
-      printf '%s\n' "${result:-open: laptop unavailable}" >&2
+      printf '%s\n' "${result:-open: client unavailable}" >&2
       return 1
     fi
   done
@@ -55,6 +86,9 @@ list_ports() {
 forward_ports() {
   local -A active=() wanted=()
   local endpoints endpoint address port busy
+  local bind=localhost
+  # Android restricts ss. Bind one address so SSH can detect conflicts itself.
+  if [[ -n ${TERMUX_VERSION-} ]]; then bind=127.0.0.1; fi
   local octet='(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
   while read -ra endpoints; do
     wanted=()
@@ -69,15 +103,17 @@ forward_ports() {
     done
     for port in "${!active[@]}"; do
       [[ ${active[$port]} != "${wanted[$port]-}" ]] || continue
-      "${mux[@]}" -O cancel -L "localhost:$port:${active[$port]}" "$destination" &&
+      mux -O cancel -L "$bind:$port:${active[$port]}" "$destination" &&
         unset 'active[$port]'
     done
     for port in "${!wanted[@]}"; do
       [[ -z ${active[$port]-} ]] || continue
       # OpenSSH can otherwise bind just one family when the other is busy.
-      busy=$(ss -Hltn "sport = :$port") || continue
-      [[ -z $busy ]] || continue
-      if "${mux[@]}" -O forward -L "localhost:$port:${wanted[$port]}" "$destination"; then
+      if [[ $bind == localhost ]]; then
+        busy=$(ss -Hltn "sport = :$port") || continue
+        [[ -z $busy ]] || continue
+      fi
+      if mux -q -O forward -L "$bind:$port:${wanted[$port]}" "$destination"; then
         active[$port]=${wanted[$port]}
       fi
     done
@@ -86,33 +122,29 @@ forward_ports() {
 
 umask 077
 destination=$1
-session=$(mktemp -d "$XDG_RUNTIME_DIR/ssh-open.XXXXXXXXXX")
+session=$(mktemp -d "${XDG_RUNTIME_DIR:-$TMPDIR}/ssh-open.XXXXXXXXXX")
 export destination session
-socket="$HOME/.ssh/${session##*/}"
-# Never start another connection if this session's master goes away.
-mux=(ssh -F none -S "$session/master" -o ProxyCommand=false)
 
 cleanup() {
   if [[ -n ${listener-} ]]; then kill "$listener" 2>/dev/null || true; fi
-  if mountpoint -q "$session/files"; then
-    fusermount3 -uz "$session/files"
-  fi
   if [[ -S $session/master ]]; then
-    "${mux[@]}" -O exit "$destination" 2>/dev/null || true
+    mux -O exit "$destination" 2>/dev/null || true
   fi
-  rm -f "$session/requests"
-  rmdir "$session/files" "$session"
+  rm -rf -- "$session"
 }
 trap cleanup EXIT
-mkdir "$session/files"
-socat -d0 "UNIX-LISTEN:$session/requests,fork" "EXEC:$0 --request" &
+(
+  export -f mux handle_request
+  exec socat -d0 "UNIX-LISTEN:$session/requests,fork" "EXEC:$BASH -euc handle_request"
+) &
 listener=$!
 
-ssh -fNM -S "$session/master" -o ControlPersist=15s -o ExitOnForwardFailure=yes \
-  -R "$socket:$session/requests" "$destination"
-"${mux[@]}" -nT "$destination" "$(declare -f list_ports); list_ports" | forward_ports &
-"${mux[@]}" -t "$destination" "
-    export OPEN_SOCKET='$socket'
+ssh -fNM -S "$session/master" -o ControlPersist=15s -o ExitOnForwardFailure=yes "$destination"
+socket=$(mux -nT "$destination" "printf %s ~/.ssh/${session##*/}")
+mux -O forward -R "$socket:$session/requests" "$destination"
+mux -nT "$destination" "$(declare -f list_ports); list_ports" | forward_ports &
+mux -t "$destination" "
+    export OPEN_SOCKET=${socket@Q}
     trap 'unlink -- \"\$OPEN_SOCKET\"' EXIT
     $(declare -f open)
     export -f open

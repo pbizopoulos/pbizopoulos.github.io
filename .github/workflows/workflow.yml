@@ -1,6 +1,6 @@
 on: [push, pull_request]
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 jobs:
@@ -12,17 +12,8 @@ jobs:
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - uses: actions/checkout@main
       - run: nix flake check -L
-  build-github-page:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@main
-      - name: Build static files
-        id: build
-        run: |
-          cp -r cv/ _site/
-      - name: Upload static files as artifact
-        id: deployment
-        uses: actions/upload-pages-artifact@main
+      - run: mkdir _site && cp cv/index.html _site/
+      - uses: actions/upload-pages-artifact@main
         with:
           path: _site/
   deploy-github-page:
@@ -30,7 +21,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    needs: build-github-page
+    needs: develop
     steps:
       - name: Deploy to GitHub Pages
         id: deployment

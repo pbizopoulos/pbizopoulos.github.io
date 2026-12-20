@@ -4,6 +4,20 @@
   pkgs,
   ...
 }:
+let
+  earlyMounts = {
+    "/home".neededForBoot = true;
+    "/persistent".neededForBoot = true;
+  };
+  ext4 = mountpoint: size: {
+    inherit size;
+    content = {
+      inherit mountpoint;
+      format = "ext4";
+      type = "filesystem";
+    };
+  };
+in
 {
   boot.loader.systemd-boot.enable = true;
   disko.devices = {
@@ -20,30 +34,9 @@
             end = "512M";
             type = "EF00";
           };
-          home = {
-            content = {
-              format = "ext4";
-              mountpoint = "/home";
-              type = "filesystem";
-            };
-            size = "32G";
-          };
-          nix = {
-            content = {
-              format = "ext4";
-              mountpoint = "/nix";
-              type = "filesystem";
-            };
-            size = "100%";
-          };
-          persistent = {
-            content = {
-              format = "ext4";
-              mountpoint = "/persistent";
-              type = "filesystem";
-            };
-            size = "4M";
-          };
+          home = ext4 "/home" "32G";
+          nix = ext4 "/nix" "100%";
+          persistent = ext4 "/persistent" "4M";
           swap = {
             content.type = "swap";
             size = "16G";
@@ -58,29 +51,20 @@
       mountOptions = [ "mode=755" ];
     };
   };
-  fileSystems = {
-    "/home".neededForBoot = true;
-    "/persistent".neededForBoot = true;
-  };
+  fileSystems = earlyMounts;
   fonts.packages = [
     pkgs.noto-fonts
     pkgs.noto-fonts-color-emoji
   ];
   hardware.graphics.enable = true;
   imports = [
-    ./hardware-configuration.nix
+    ../common.nix
     ./open.nix
     inputs.disko.nixosModules.disko
     inputs.preservation.nixosModules.default
   ];
   networking.wireless.iwd.enable = true;
-  nix.settings = {
-    experimental-features = [
-      "flakes"
-      "nix-command"
-    ];
-    trusted-users = [ "pbizopoulos" ];
-  };
+  nix.settings.trusted-users = [ "pbizopoulos" ];
   preservation = {
     enable = true;
     preserveAt."/persistent" = {
@@ -140,9 +124,7 @@
       "device.routes.default-source-volume" = 1.0e-3;
     };
   };
-  system.stateVersion = "25.11";
   systemd.suppressedSystemUnits = [ "systemd-machine-id-commit.service" ];
-  time.timeZone = "Europe/Athens";
   users = {
     mutableUsers = false;
     users.pbizopoulos = {
@@ -157,9 +139,6 @@
       home.size = lib.mkForce "500M";
       swap.size = lib.mkForce "1M";
     };
-    virtualisation.fileSystems = {
-      "/home".neededForBoot = true;
-      "/persistent".neededForBoot = true;
-    };
+    virtualisation.fileSystems = earlyMounts;
   };
 }
