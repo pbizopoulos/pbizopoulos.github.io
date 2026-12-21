@@ -15,8 +15,12 @@
       flake = inputs.flake-conventions.lib.mkFlake {
         inherit inputs;
         artifacts = {
+          externalEffects.ssh-open = "Forwards a viewer socket and loopback ports for the selected SSH host.";
           repository = "github.com/pbizopoulos/pbizopoulos.github.io";
-          roles.cv = "server";
+          roles = {
+            cv = "server";
+            ssh-open = "cli";
+          };
         };
         nixpkgs.config = {
           allowUnfree = true;

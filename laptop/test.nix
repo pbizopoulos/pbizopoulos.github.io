@@ -3,7 +3,7 @@ let
   viewer =
     name:
     pkgs.writeShellScriptBin name ''
-      printf '%s\n' "$1" >> "$HOME/${name}.log"
+      printf '%s\n' "''${!#}" >> "$HOME/${name}.log"
     '';
 in
 pkgs.testers.runNixOSTest {
@@ -20,6 +20,7 @@ pkgs.testers.runNixOSTest {
       imports = [
         (import ./open.nix {
           pkgs = pkgs // {
+            mpv = viewer "mpv";
             xdg-utils = viewer "xdg-open";
             zathura = viewer "zathura";
           };
@@ -63,7 +64,20 @@ pkgs.testers.runNixOSTest {
     local("mkdir -p .ssh runtime && ssh-keygen -q -t ed25519 -N \"\" -f .ssh/id_ed25519")
     key = local("cat .ssh/id_ed25519.pub").strip()
     desktop.succeed("cd /home/researcher && mkdir -p .ssh && echo " + quote(key) + " > .ssh/authorized_keys && chown -R researcher .ssh")
-    local("echo researcher@desktop > .ssh/open-host; echo StrictHostKeyChecking accept-new > .ssh/config")
+    local("echo StrictHostKeyChecking accept-new > .ssh/config")
+    with subtest("Run the packaged client without an open-host file"):
+        local("tmux new -d 'env -u XDG_RUNTIME_DIR -u TMPDIR ssh-open researcher@desktop'")
+        desktop.wait_until_succeeds("test -S /home/researcher/.ssh/ssh-open.*", timeout=15)
+        remote("echo video > 'clip #1.MP4' && open 'clip #1.MP4'")
+        client.wait_until_succeeds("test -s /home/pbizopoulos/mpv.log", timeout=15)
+        video = local("cat mpv.log").strip()
+        assert video.startswith("/tmp/ssh-open.") and video.endswith("/clip #1.MP4")
+        assert local("cat " + quote(video)).strip() == "video"
+        remote("exit")
+        desktop.wait_until_succeeds("test ! -e /home/researcher/.ssh/ssh-open.*", timeout=15)
+        client.wait_until_succeeds("test ! -e " + quote(video), timeout=15)
+
+    local("echo researcher@desktop > .ssh/open-host")
     assert local("bash -ic 'ssh researcher@desktop hostname'").strip() == "desktop"
 
     for viewer, env, shell in [

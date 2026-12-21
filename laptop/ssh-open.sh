@@ -133,7 +133,7 @@ forward_ports() {
 
 umask 077
 destination=$1
-session=$(mktemp -d "${XDG_RUNTIME_DIR:-$TMPDIR}/ssh-open.XXXXXXXXXX")
+session=$(mktemp -d "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/ssh-open.XXXXXXXXXX")
 export destination session
 
 cleanup() {
