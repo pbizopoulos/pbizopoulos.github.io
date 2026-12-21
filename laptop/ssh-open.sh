@@ -21,48 +21,62 @@ mux() {
   ssh -F none -S "$session/master" -o ProxyCommand=false "$@"
 }
 
-# socat starts one child per file. Only accept absolute remote paths.
+# Each request is a NUL-terminated absolute path or web URL.
 handle_request() {
-  local file dir name viewer=open
-  IFS= read -r -t 10 -n 4097 -d "" file || exit 1
-  if [[ $file != /* || /$file/ == */../* || ${#file} -gt 4096 ]]; then
-    echo "open: invalid path"
-    exit 1
+  local target dir="" name viewer=open
+  local web_url='^https?://([[:alnum:]_.-]+|\[[a-f0-9:.]+\])(:[0-9]{1,5})?([/?#].*)?$'
+  IFS= read -r -t 10 -n 4097 -d "" target || return 1
+  if ((${#target} > 4096)); then
+    echo "open: target too long"
+    return 1
   fi
 
-  # Viewers read asynchronously. Keep a separate copy per request until logout.
-  dir=$(mktemp -d "$session/XXXXXXXXXX")
-  name=${file##*/}
-  if [[ -n ${TERMUX_VERSION-} ]]; then
-    # termux-open passes the path to Android as a URI.
-    name=${name//[?:#%]/_}
-    viewer=termux-open
-  fi
-  if ! mux -nT "$destination" "cat -- ${file@Q}" >"$dir/$name"; then
-    echo "open: could not download the remote file"
-  elif command "$viewer" "$dir/$name" 2>&1; then
-    echo ok
-    return
+  if [[ $target == /* && /$target/ != */../* ]]; then
+    # Viewers read asynchronously. Keep a separate copy per request until logout.
+    dir=$(mktemp -d "$session/XXXXXXXXXX")
+    name=${target##*/}
+    if [[ -n ${TERMUX_VERSION-} ]]; then
+      # termux-open passes the path to Android as a URI.
+      name=${name//[?:#%]/_}
+      viewer=termux-open
+    fi
+    if ! mux -nT "$destination" "cat -- ${target@Q}" >"$dir/$name"; then
+      rm -r -- "$dir"
+      echo "open: could not download the remote file"
+      return 1
+    fi
+    target=$dir/$name
+  elif [[ ${target,,} =~ $web_url && $target != *[[:space:][:cntrl:]]* && $target != *\\* ]]; then
+    viewer=xdg-open
+    if [[ -n ${TERMUX_VERSION-} ]]; then viewer=termux-open-url; fi
   else
-    echo "open: could not launch the viewer"
+    echo "open: invalid target"
+    return 1
   fi
-  rm -r -- "$dir"
-  return 1
+  if ! command "$viewer" "$target" </dev/null >/dev/null 2>&1; then
+    if [[ -n $dir ]]; then rm -r -- "$dir"; fi
+    echo "open: could not launch the viewer"
+    return 1
+  fi
+  echo ok
 }
 
 # Send this function to the login shell without installing files on the desktop.
 open() {
-  local file result
+  local target result
   if ((! $#)); then
-    echo 'usage: open FILE ...' >&2
+    echo 'usage: open FILE_OR_URL ...' >&2
     return 2
   fi
-  for file; do
-    if [[ ! -f $file || ! -r $file ]]; then
-      printf 'open: not a readable file: %q\n' "$file" >&2
-      return 1
+  for target; do
+    if [[ ! ${target,,} =~ ^https?:// ]]; then
+      if [[ ! -f $target || ! -r $target ]]; then
+        printf 'open: not a readable file: %q\n' "$target" >&2
+        return 1
+      fi
+      IFS= read -r -d "" target < <(realpath -ze -- "$target") || return 1
     fi
-    result=$(realpath -ze -- "$file" | nc -w 3600 -U "$OPEN_SOCKET")
+    result=$(printf '%s\0' "$target" | nc -w 3600 -U "$OPEN_SOCKET")
     if [[ $result != ok ]]; then
       printf '%s\n' "${result:-open: client unavailable}" >&2
       return 1

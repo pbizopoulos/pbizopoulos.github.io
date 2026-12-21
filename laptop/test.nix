@@ -15,10 +15,12 @@ pkgs.testers.runNixOSTest {
         pkgs.tmux
         (pkgs.writeShellScriptBin "pkg" ''test "$*" = "install -y bash openssh socat"'')
         (viewer "termux-open")
+        (viewer "termux-open-url")
       ];
       imports = [
         (import ./open.nix {
           pkgs = pkgs // {
+            xdg-utils = viewer "xdg-open";
             zathura = viewer "zathura";
           };
         })
@@ -80,6 +82,18 @@ pkgs.testers.runNixOSTest {
             name = "file _1.PDF" if viewer == "termux-open" else "file #1.PDF"
             assert all(p.startswith("/home/pbizopoulos/runtime/") and p.endswith("/" + name) for p in copies)
             assert sorted(local("cat " + quote(p)).strip() for p in copies) == ["one", "two"]
+
+            url = "https://example.org/docs?q=a%20b&lang=en#api"
+            browser = "termux-open-url" if viewer == "termux-open" else "xdg-open"
+            remote("open " + quote(url))
+            client.wait_until_succeeds(f"test -s /home/pbizopoulos/{browser}.log", timeout=15)
+            assert local(f"cat {browser}.log").splitlines() == [url]
+            desktop.succeed("""
+                for target in 'file:///etc/hosts' 'javascript:alert(1)' 'https://user@example.org/'; do
+                  result=$(printf '%s\\0' "$target" | nc -w 5 -U /home/researcher/.ssh/ssh-open.*)
+                  test "$result" = 'open: invalid target' || exit 1
+                done
+            """)
 
             desktop.succeed("systemctl start cv")
             client.wait_until_succeeds("curl -fsS http://127.0.0.1:8088/ | cmp - ${../cv/index.html}", timeout=15)

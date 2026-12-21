@@ -38,5 +38,7 @@
           };
         };
       };
+      lib.nixosDeployments.main.laptop.localDevice =
+        flake.nixosConfigurations.laptop.config.disko.devices.disk.main.device;
     };
 }

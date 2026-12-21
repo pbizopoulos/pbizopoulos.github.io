@@ -36,5 +36,6 @@ in
   users.users.pbizopoulos.packages = [
     open
     pkgs.socat
+    pkgs.xdg-utils
   ];
 }
