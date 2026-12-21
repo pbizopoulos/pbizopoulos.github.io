@@ -15,8 +15,8 @@
       flake = inputs.flake-conventions.lib.mkFlake {
         inherit inputs;
         artifacts = {
-          otherPackages = [ "cv" ];
           repository = "github.com/pbizopoulos/pbizopoulos.github.io";
+          roles.cv = "server";
         };
         nixpkgs.config = {
           allowUnfree = true;
